@@ -23,50 +23,9 @@ export async function analyzeRoleRequirements(request, response, next) {
   if (!role) return response.status(404).json({ message: 'Selected job role was not found.' })
 
   if (request.file) {
+    let parsedResume
     try {
-      const { originalText, parsedData } = await parseResume(request.file.buffer, request.file.mimetype)
-      const analysis = analyzeResumeForRole(originalText, roleId)
-      const resume = await Resume.create({
-        userId: request.user.id,
-        fileName: request.file.originalname,
-        fileType: request.file.originalname.toLowerCase().split('.').pop(),
-        originalText,
-        parsedData,
-        score: analysis.matchScore / 10,
-        breakdown: {
-          careerFit: {
-            score: analysis.matchScore,
-            maxScore: 100,
-            feedback: [analysis.summaryFeedback],
-          },
-        },
-        suggestions: analysis.recommendations,
-        jobRole: role.title,
-        jobMatchData: { overallMatchScore: analysis.matchScore },
-      })
-
-      try {
-        resume.skillGap = await analyzeSkillGap({
-          resumeText: originalText,
-          resumeSkills: parsedData.skills,
-          jobRole: role.title,
-          userId: request.user.id,
-          analysisId: resume._id,
-        })
-        resume.skillGapUpdatedAt = new Date()
-        await resume.save()
-      } catch (error) {
-        console.warn('Skill-gap analysis failed; the role analysis will still be returned:', error.message)
-      }
-
-      return response.status(200).json({
-        requirements: {
-          ...analysis,
-          fileName: request.file.originalname,
-          analysisId: String(resume._id),
-          skillGap: resume.skillGap,
-        },
-      })
+      parsedResume = await parseResume(request.file.buffer, request.file.mimetype)
     } catch (error) {
       if (!error.status) {
         error.status = 422
@@ -74,6 +33,50 @@ export async function analyzeRoleRequirements(request, response, next) {
       }
       return next(error)
     }
+
+    const { originalText, parsedData } = parsedResume
+    const analysis = analyzeResumeForRole(originalText, roleId)
+    const resume = await Resume.create({
+      userId: request.user.id,
+      fileName: request.file.originalname,
+      fileType: request.file.originalname.toLowerCase().split('.').pop(),
+      originalText,
+      parsedData,
+      score: analysis.matchScore / 10,
+      breakdown: {
+        careerFit: {
+          score: analysis.matchScore,
+          maxScore: 100,
+          feedback: [analysis.summaryFeedback],
+        },
+      },
+      suggestions: analysis.recommendations,
+      jobRole: role.title,
+      jobMatchData: { overallMatchScore: analysis.matchScore },
+    })
+
+    try {
+      resume.skillGap = await analyzeSkillGap({
+        resumeText: originalText,
+        resumeSkills: parsedData.skills,
+        jobRole: role.title,
+        userId: request.user.id,
+        analysisId: resume._id,
+      })
+      resume.skillGapUpdatedAt = new Date()
+      await resume.save()
+    } catch (error) {
+      console.warn('Skill-gap analysis failed; the role analysis will still be returned:', error.message)
+    }
+
+    return response.status(200).json({
+      requirements: {
+        ...analysis,
+        fileName: request.file.originalname,
+        analysisId: String(resume._id),
+        skillGap: resume.skillGap,
+      },
+    })
   }
 
   return response.status(200).json({
